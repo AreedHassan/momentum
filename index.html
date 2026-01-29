@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Momentum</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            overflow: hidden;
+            background: #000;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        #canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        #video {
+            display: none;
+        }
+
+        .landing {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: #000;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+        }
+
+        .landing.hidden {
+            display: none;
+        }
+
+        .author {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            color: rgba(255, 255, 255, 0.5);
+            font-size: 12px;
+            z-index: 1001;
+            font-weight: 300;
+        }
+
+        #momentum-title {
+            width: 800px;
+            height: 200px;
+            margin-bottom: 60px;
+        }
+
+        @media (max-width: 768px) {
+            #momentum-title {
+                width: 90vw;
+                height: 150px;
+            }
+        }
+
+        .btn-roll {
+            padding: 18px 45px;
+            font-size: 1.3em;
+            background: transparent;
+            border: 2px solid rgba(255, 255, 255, 0.6);
+            border-radius: 50px;
+            color: white;
+            cursor: pointer;
+            transition: all 0.3s;
+            font-weight: 500;
+            letter-spacing: 1px;
+        }
+
+        .btn-roll:hover {
+            background: rgba(255, 255, 255, 0.1);
+            border-color: rgba(255, 255, 255, 0.9);
+            transform: scale(1.05);
+        }
+
+        .popup {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(20, 20, 20, 0.95);
+            padding: 40px 50px;
+            border-radius: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            z-index: 2000;
+            text-align: center;
+            max-width: 500px;
+        }
+
+        .popup.hidden {
+            display: none;
+        }
+
+        .popup p {
+            color: white;
+            font-size: 1.1em;
+            margin-bottom: 25px;
+            line-height: 1.6;
+        }
+
+        .btn-allow {
+            padding: 15px 40px;
+            font-size: 1.1em;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            border: none;
+            border-radius: 50px;
+            color: white;
+            cursor: pointer;
+            transition: transform 0.3s;
+            font-weight: 500;
+        }
+
+        .btn-allow:hover {
+            transform: scale(1.05);
+        }
+
+        .loading {
+            color: white;
+            margin-top: 15px;
+            font-size: 0.9em;
+            opacity: 0.7;
+        }
+
+        /* Hand outline visualization */
+        .hand-debug {
+            position: fixed;
+            top: 10px;
+            left: 10px;
+            width: 200px;
+            height: 150px;
+            border: 2px solid rgba(0, 255, 0, 0.3);
+            background: rgba(0, 0, 0, 0.5);
+            display: none;
+            z-index: 100;
+        }
+
+        .hand-debug.active {
+            display: block;
+        }
+    </style>
+</head>
+<body>
+    <div class="author">areed</div>
+    
+    <canvas id="canvas"></canvas>
+    <video id="video" playsinline></video>
+    <canvas id="debug-canvas" class="hand-debug"></canvas>
+
+    <div class="landing" id="landing">
+        <canvas id="momentum-title"></canvas>
+        <button class="btn-roll" id="btnRoll">Roll Your Momentum</button>
+    </div>
+
+    <div class="popup hidden" id="popup">
+        <p>We'll need your camera to detect hand movements and create cosmic effects</p>
+        <button class="btn-allow" id="btnAllow">Allow Camera</button>
+        <div class="loading hidden" id="loading">Loading hand tracking model...</div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const video = document.getElementById('video');
+        const debugCanvas = document.getElementById('debug-canvas');
+        const debugCtx = debugCanvas.getContext('2d');
+        const titleCanvas = document.getElementById('momentum-title');
+        const titleCtx = titleCanvas.getContext('2d');
+        
+        let particles = [];
+        let titleParticles = [];
+        let handPosition = null;
+        let handLandmarks = null;
+        let gestureState = 'neutral';
+        let colorHue = 0;
+        let cameraActive = false;
+        let currentShape = 'cosmic';
+        let hands, camera;
+        
+        const shapes = ['cosmic', 'hearts', 'flowers', 'saturn', 'fireworks', 'stars', 'galaxy'];
+        let currentShapeIndex = 0;
+        
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        titleCanvas.width = 800;
+        titleCanvas.height = 200;
+        debugCanvas.width = 200;
+        debugCanvas.height = 150;
+
+        window.addEventListener('resize', () => {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        });
+
+        // Title Particle class
+        class TitleParticle {
+            constructor(x, y) {
+                this.baseX = x;
+                this.baseY = y;
+                this.x = x + (Math.random() - 0.5) * 20;
+                this.y = y + (Math.random() - 0.5) * 20;
+                this.size = Math.random() * 2 + 1;
+                this.speedX = (Math.random() - 0.5) * 0.5;
+                this.speedY = (Math.random() - 0.5) * 0.5;
+                this.hue = Math.random() * 60 + 180;
+            }
+
+            update() {
+                this.x += this.speedX;
+                this.y += this.speedY;
+
+                const dx = this.baseX - this.x;
+                const dy = this.baseY - this.y;
+                this.x += dx * 0.05;
+                this.y += dy * 0.05;
+            }
+
+            draw() {
+                const gradient = titleCtx.createRadialGradient(this.x, this.y, 0, this.x, this.y, this.size * 2);
+                gradient.addColorStop(0, `hsla(${this.hue}, 100%, 70%, 1)`);
+                gradient.addColorStop(1, `hsla(${this.hue}, 100%, 50%, 0)`);
+                
+                titleCtx.fillStyle = gradient;
+                titleCtx.beginPath();
+                titleCtx.arc(this.x, this.y, this.size * 2, 0, Math.PI * 2);
+                titleCtx.fill();
+            }
+        }
+
+        // Create title particles
+        function createTitleParticles() {
+            titleCtx.clearRect(0, 0, titleCanvas.width, titleCanvas.height);
+            titleCtx.font = 'bold 120px Segoe UI';
+            titleCtx.fillStyle = 'white';
+            titleCtx.textAlign = 'center';
+            titleCtx.textBaseline = 'middle';
+            titleCtx.fillText('MOMENTUM', titleCanvas.width / 2, titleCanvas.height / 2);
+
+            const imageData = titleCtx.getImageData(0, 0, titleCanvas.width, titleCanvas.height);
+            const data = imageData.data;
+
+            titleCtx.clearRect(0, 0, titleCanvas.width, titleCanvas.height);
+
+            for (let y = 0; y < titleCanvas.height; y += 3) {
+                for (let x = 0; x < titleCanvas.width; x += 3) {
+                    const index = (y * titleCanvas.width + x) * 4;
+                    const alpha = data[index + 3];
+
+                    if (alpha > 128) {
+                        titleParticles.push(new TitleParticle(x, y));
+                    }
+                }
+            }
+        }
+
+        createTitleParticles();
+
+        function animateTitle() {
+            if (document.getElementById('landing').classList.contains('hidden')) return;
+
+            titleCtx.fillStyle = 'rgba(0, 0, 0, 0.1)';
+            titleCtx.fillRect(0, 0, titleCanvas.width, titleCanvas.height);
+
+            titleParticles.forEach(particle => {
+                particle.update();
+                particle.draw();
+            });
+
+            requestAnimationFrame(animateTitle);
+        }
+
+        animateTitle();
+
+        // Main Particle class
+        class Particle {
+            constructor(x, y, shape) {
+                this.x = x;
+                this.y = y;
+                this.shape = shape;
+                this.vx = (Math.random() - 0.5) * 2;
+                this.vy = (Math.random() - 0.5) * 2;
+                this.life = 1;
+                this.size = Math.random() * 3 + 1;
+                this.hue = colorHue;
+                this.rotation = Math.random() * Math.PI * 2;
+                this.rotationSpeed = (Math.random() - 0.5) * 0.1;
+            }
+
+            update(handX, handY, expansion) {
+                if (handX && handY) {
+                    const dx = handX - this.x;
+                    const dy = handY - this.y;
+                    const distance = Math.sqrt(dx * dx + dy * dy);
+                    
+                    if (distance > 0) {
+                        if (expansion > 0) {
+                            this.vx += (dx / distance) * expansion * -0.5;
+                            this.vy += (dy / distance) * expansion * -0.5;
+                        } else {
+                            this.vx += (dx / distance) * Math.abs(expansion) * 0.3;
+                            this.vy += (dy / distance) * Math.abs(expansion) * 0.3;
+                        }
+                    }
+                } else {
+                    this.life -= 0.015;
+                }
+
+                this.x += this.vx;
+                this.y += this.vy;
+                this.vx *= 0.98;
+                this.vy *= 0.98;
+                this.life -= 0.005;
+                this.rotation += this.rotationSpeed;
+
+                if (this.x < 0) this.x = canvas.width;
+                if (this.x > canvas.width) this.x = 0;
+                if (this.y < 0) this.y = canvas.height;
+                if (this.y > canvas.height) this.y = 0;
+            }
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.rotation);
+                ctx.globalAlpha = this.life;
+
+                switch (this.shape) {
+                    case 'hearts':
+                        this.drawHeart();
+                        break;
+                    case 'flowers':
+                        this.drawFlower();
+                        break;
+                    case 'saturn':
+                        this.drawSaturn();
+                        break;
+                    case 'fireworks':
+                        this.drawFirework();
+                        break;
+                    case 'stars':
+                        this.drawStar();
+                        break;
+                    case 'galaxy':
+                        this.drawGalaxy();
+                        break;
+                    default:
+                        this.drawCosmic();
+                }
+
+                ctx.restore();
+            }
+
+            drawCosmic() {
+                const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, this.size * 3);
+                gradient.addColorStop(0, `hsla(${this.hue}, 100%, 70%, 1)`);
+                gradient.addColorStop(0.5, `hsla(${this.hue + 30}, 100%, 60%, 0.5)`);
+                gradient.addColorStop(1, `hsla(${this.hue + 60}, 100%, 50%, 0)`);
+                
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(0, 0, this.size * 3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            drawHeart() {
+                ctx.fillStyle = `hsla(${this.hue}, 100%, 60%, 1)`;
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = `hsla(${this.hue}, 100%, 60%, 0.8)`;
+                ctx.beginPath();
+                ctx.moveTo(0, this.size);
+                ctx.bezierCurveTo(-this.size * 2, -this.size, -this.size * 4, this.size, 0, this.size * 4);
+                ctx.bezierCurveTo(this.size * 4, this.size, this.size * 2, -this.size, 0, this.size);
+                ctx.fill();
+                ctx.shadowBlur = 0;
+            }
+
+            drawFlower() {
+                for (let i = 0; i < 6; i++) {
+                    ctx.fillStyle = `hsla(${this.hue + i * 20}, 100%, 60%, 1)`;
+                    ctx.shadowBlur = 10;
+                    ctx.shadowColor = `hsla(${this.hue + i * 20}, 100%, 60%, 0.6)`;
+                    ctx.beginPath();
+                    ctx.ellipse(
+                        Math.cos(i * Math.PI / 3) * this.size,
+                        Math.sin(i * Math.PI / 3) * this.size,
+                        this.size * 2,
+                        this.size,
+                        i * Math.PI / 3,
+                        0,
+                        Math.PI * 2
+                    );
+                    ctx.fill();
+                }
+                ctx.shadowBlur = 0;
+            }
+
+            drawSaturn() {
+                ctx.fillStyle = `hsla(${this.hue}, 80%, 60%, 1)`;
+                ctx.shadowBlur = 20;
+                ctx.shadowColor = `hsla(${this.hue}, 80%, 60%, 0.8)`;
+                ctx.beginPath();
+                ctx.arc(0, 0, this.size * 2, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.shadowBlur = 0;
+
+                ctx.strokeStyle = `hsla(${this.hue + 40}, 90%, 70%, 0.8)`;
+                ctx.lineWidth = this.size * 0.5;
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = `hsla(${this.hue + 40}, 90%, 70%, 0.6)`;
+                ctx.beginPath();
+                ctx.ellipse(0, 0, this.size * 4, this.size, 0, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.shadowBlur = 0;
+            }
+
+            drawFirework() {
+                for (let i = 0; i < 8; i++) {
+                    const angle = (Math.PI * 2 / 8) * i;
+                    const x = Math.cos(angle) * this.size * 3;
+                    const y = Math.sin(angle) * this.size * 3;
+                    
+                    const gradient = ctx.createLinearGradient(0, 0, x, y);
+                    gradient.addColorStop(0, `hsla(${this.hue}, 100%, 70%, 1)`);
+                    gradient.addColorStop(1, `hsla(${this.hue + 60}, 100%, 50%, 0)`);
+                    
+                    ctx.strokeStyle = gradient;
+                    ctx.lineWidth = 2;
+                    ctx.shadowBlur = 10;
+                    ctx.shadowColor = `hsla(${this.hue}, 100%, 70%, 0.8)`;
+                    ctx.beginPath();
+                    ctx.moveTo(0, 0);
+                    ctx.lineTo(x, y);
+                    ctx.stroke();
+                }
+                ctx.shadowBlur = 0;
+            }
+
+            drawStar() {
+                ctx.fillStyle = `hsla(${this.hue}, 100%, 70%, 1)`;
+                ctx.shadowBlur = 20;
+                ctx.shadowColor = `hsla(${this.hue}, 100%, 70%, 0.8)`;
+                ctx.beginPath();
+                for (let i = 0; i < 5; i++) {
+                    const angle = (Math.PI * 2 / 5) * i - Math.PI / 2;
+                    const x = Math.cos(angle) * this.size * 3;
+                    const y = Math.sin(angle) * this.size * 3;
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
+                    
+                    const innerAngle = angle + Math.PI / 5;
+                    const innerX = Math.cos(innerAngle) * this.size * 1.5;
+                    const innerY = Math.sin(innerAngle) * this.size * 1.5;
+                    ctx.lineTo(innerX, innerY);
+                }
+                ctx.closePath();
+                ctx.fill();
+                ctx.shadowBlur = 0;
+            }
+
+            drawGalaxy() {
+                for (let i = 0; i < 3; i++) {
+                    const radius = this.size * (3 - i);
+                    const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, radius);
+                    gradient.addColorStop(0, `hsla(${this.hue + i * 30}, 100%, 70%, ${0.8 - i * 0.2})`);
+                    gradient.addColorStop(0.5, `hsla(${this.hue + i * 30}, 100%, 60%, ${0.4 - i * 0.1})`);
+                    gradient.addColorStop(1, `hsla(${this.hue + i * 30}, 100%, 50%, 0)`);
+                    
+                    ctx.fillStyle = gradient;
+                    ctx.shadowBlur = 15;
+                    ctx.shadowColor = `hsla(${this.hue + i * 30}, 100%, 60%, 0.6)`;
+                    ctx.beginPath();
+                    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+                ctx.shadowBlur = 0;
+            }
+        }
+
+        // MediaPipe Hand Tracking
+        function onResults(results) {
+            // Clear debug canvas
+            debugCtx.clearRect(0, 0, debugCanvas.width, debugCanvas.height);
+            
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                handLandmarks = landmarks;
+                
+                // Get palm center (landmark 9 is middle finger base)
+                const palmX = landmarks[9].x * canvas.width;
+                const palmY = landmarks[9].y * canvas.height;
+                
+                handPosition = { x: palmX, y: palmY };
+                
+                // Draw hand skeleton on debug canvas
+                debugCanvas.classList.add('active');
+                debugCtx.fillStyle = 'rgba(0, 255, 0, 0.8)';
+                landmarks.forEach(landmark => {
+                    const x = landmark.x * debugCanvas.width;
+                    const y = landmark.y * debugCanvas.height;
+                    debugCtx.beginPath();
+                    debugCtx.arc(x, y, 3, 0, Math.PI * 2);
+                    debugCtx.fill();
+                });
+                
+                // Detect gestures based on finger positions
+                detectGesture(landmarks);
+            } else {
+                handPosition = null;
+                handLandmarks = null;
+                debugCanvas.classList.remove('active');
+            }
+        }
+
+        function detectGesture(landmarks) {
+            // Calculate distances between fingertips and palm
+            const palmY = landmarks[0].y;
+            const fingertips = [
+                { index: 4, name: 'thumb' },
+                { index: 8, name: 'index' },
+                { index: 12, name: 'middle' },
+                { index: 16, name: 'ring' },
+                { index: 20, name: 'pinky' }
+            ];
+            
+            let extendedFingers = 0;
+            fingertips.forEach(finger => {
+                if (landmarks[finger.index].y < palmY - 0.05) {
+                    extendedFingers++;
+                }
+            });
+
+            if (extendedFingers >= 4) {
+                gestureState = 'expand';
+            } else if (extendedFingers <= 1) {
+                gestureState = 'contract';
+            } else if (extendedFingers === 2) {
+                colorHue = (colorHue + 2) % 360;
+                gestureState = 'neutral';
+            } else {
+                gestureState = 'neutral';
+            }
+        }
+
+        async function setupHandTracking() {
+            document.getElementById('loading').classList.remove('hidden');
+            
+            hands = new Hands({
+                locateFile: (file) => {
+                    return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+                }
+            });
+
+            hands.setOptions({
+                maxNumHands: 1,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.7,
+                minTrackingConfidence: 0.7
+            });
+
+            hands.onResults(onResults);
+
+            camera = new Camera(video, {
+                onFrame: async () => {
+                    await hands.send({ image: video });
+                },
+                width: 640,
+                height: 480
+            });
+
+            await camera.start();
+            document.getElementById('loading').classList.add('hidden');
+        }
+
+        let lastShapeChange = Date.now();
+        const SHAPE_DURATION = 5000;
+
+        // Animation loop
+        function animate() {
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.15)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Cycle through shapes every 5 seconds when hand is detected
+            if (handPosition) {
+                const now = Date.now();
+                if (now - lastShapeChange > SHAPE_DURATION) {
+                    currentShapeIndex = (currentShapeIndex + 1) % shapes.length;
+                    currentShape = shapes[currentShapeIndex];
+                    lastShapeChange = now;
+                }
+            }
+
+            const expansion = gestureState === 'expand' ? 1 : 
+                             gestureState === 'contract' ? -1 : 0;
+
+            particles = particles.filter(p => p.life > 0);
+
+            particles.forEach(particle => {
+                particle.update(
+                    handPosition ? handPosition.x : null,
+                    handPosition ? handPosition.y : null,
+                    expansion
+                );
+                particle.draw();
+            });
+
+            // Only spawn particles when hand is detected
+            if (handPosition && Math.random() < 0.4) {
+                for (let i = 0; i < 5; i++) {
+                    particles.push(new Particle(handPosition.x, handPosition.y, currentShape));
+                }
+            }
+
+            requestAnimationFrame(animate);
+        }
+
+        async function enableCamera() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { 
+                        facingMode: 'user',
+                        width: { ideal: 640 },
+                        height: { ideal: 480 }
+                    } 
+                });
+                
+                video.srcObject = stream;
+                await video.play();
+                
+                await setupHandTracking();
+                
+                cameraActive = true;
+                document.getElementById('popup').classList.add('hidden');
+                document.getElementById('landing').classList.add('hidden');
+                animate();
+            } catch (err) {
+                alert('Camera access denied. Please allow camera permissions and refresh the page.');
+                console.error('Camera error:', err);
+            }
+        }
+
+        async function checkCameraPermission() {
+            try {
+                const permissionStatus = await navigator.permissions.query({ name: 'camera' });
+                return permissionStatus.state === 'granted';
+            } catch (err) {
+                return false;
+            }
+        }
+
+        document.getElementById('btnRoll').addEventListener('click', async () => {
+            const hasPermission = await checkCameraPermission();
+            
+            if (hasPermission) {
+                enableCamera();
+            } else {
+                document.getElementById('popup').classList.remove('hidden');
+            }
+        });
+
+        document.getElementById('btnAllow').addEventListener('click', () => {
+            enableCamera();
+        });
+    </script>
+</body>
+</html>
